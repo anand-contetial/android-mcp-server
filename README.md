@@ -10,9 +10,10 @@ and Code editors
 ## Features
 
 - 🔧 ADB Command Execution
-- 📸 Device Screenshot Capture
+- 📸 Device Screenshot Capture (with bulk save/view/cleanup support)
 - 🎯 UI Layout Analysis
 - 📱 Device Package Management
+- 🗂️ Screenshot Session Management (save, list, view, cleanup)
 
 ## Prerequisites
 
@@ -84,8 +85,25 @@ device:
 ```yaml
 device:
   name: null              # Explicit null (recommended)
-  # name: ""              # Empty string  
+  # name: ""              # Empty string
   # name:                 # Or leave empty/comment out
+```
+
+#### Custom ADB Path
+
+If `adb` is not in your system PATH, you can specify its location:
+
+```yaml
+adb:
+  path: "/usr/local/bin/adb"  # Full path to your adb binary
+```
+
+#### Custom Temp Directory
+
+By default, temporary files (screenshots, UI dumps) are stored in the project root. You can configure a custom directory:
+
+```yaml
+temp_dir: "./TEMP"  # Directory for temporary files (created automatically)
 ```
 
 ### Finding Your Device Serial
@@ -187,9 +205,58 @@ def get_uilayout() -> str:
 ```python
 def get_screenshot() -> Image:
     """
-    Takes a screenshot of the device and returns it.
+    Takes a screenshot of the device and returns it as an image in the conversation.
+    WARNING: For bulk screenshot capture, use save_screenshot instead to avoid
+    hitting Claude's many-image dimension limit.
     Returns:
         Image: the screenshot
+    """
+```
+
+```python
+def save_screenshot(file_path: str) -> str:
+    """
+    Takes a screenshot and saves it to the specified file path WITHOUT returning
+    the image in the conversation. Use this for bulk screenshot capture to avoid
+    Claude's many-image context limit error.
+    Args:
+        file_path (str): Full path where the screenshot should be saved
+    Returns:
+        str: Confirmation message with the saved file path and dimensions
+    """
+```
+
+```python
+def view_saved_screenshot(file_path: str) -> Image:
+    """
+    Returns a previously saved screenshot as an image in the conversation.
+    Use this to selectively view specific screenshots saved by save_screenshot.
+    Args:
+        file_path (str): Path to the saved screenshot file
+    Returns:
+        Image: the screenshot image
+    """
+```
+
+```python
+def list_saved_screenshots() -> str:
+    """
+    Lists all screenshots saved during this session with file sizes.
+    Returns:
+        str: List of saved screenshot paths and their sizes
+    """
+```
+
+```python
+def cleanup_screenshots(path: str = "", delete_all_session: bool = False) -> str:
+    """
+    Deletes saved screenshots to free disk space.
+    Three modes:
+    1. Single file:        cleanup_screenshots(path="./TEMP/home.png")
+    2. Directory (glob):   cleanup_screenshots(path="./TEMP/farmer/")
+    3. All session files:  cleanup_screenshots(delete_all_session=True)
+    Returns:
+        str: Summary of deleted files and freed space
     """
 ```
 
@@ -203,6 +270,37 @@ def get_package_action_intents(package_name: str) -> list[str]:
         list[str]: A list of all non-data actions from the Activity Resolver
         Table for the package
     """
+```
+
+## Known Issue Fix: Claude Image Dimension Limit
+
+When using `get_screenshot` repeatedly during a session, Claude may throw the following error:
+
+> An image in the conversation exceeds the dimension limit for many-image requests (2000px). Run `/compact` to remove old images from context, or start a new session.
+
+This happens because Claude enforces a **2000px dimension cap** when multiple images are present in the conversation context. Android device screenshots often exceed this limit.
+
+### How This Is Fixed
+
+1. **Automatic downscaling** — Screenshots are now scaled down by 70% and then capped to a **max dimension of 800px** (configurable), ensuring they always stay well under Claude's 2000px limit, even with many images in context.
+
+2. **Save-without-displaying workflow** — For bulk screenshot capture (e.g., documenting multiple screens), use `save_screenshot` instead of `get_screenshot`. This saves the screenshot to disk **without injecting the image into the conversation**, completely avoiding the dimension limit. You can then selectively view specific screenshots with `view_saved_screenshot`.
+
+3. **Session cleanup** — Use `list_saved_screenshots` and `cleanup_screenshots` to manage disk space after bulk captures.
+
+### Recommended Workflow for Multiple Screenshots
+
+```
+# Save screenshots to disk (no image in context)
+save_screenshot("./TEMP/screen1.png")
+save_screenshot("./TEMP/screen2.png")
+save_screenshot("./TEMP/screen3.png")
+
+# View only the ones you need
+view_saved_screenshot("./TEMP/screen2.png")
+
+# Clean up when done
+cleanup_screenshots(delete_all_session=True)
 ```
 
 ## Contributing

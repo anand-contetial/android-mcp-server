@@ -7,7 +7,7 @@ from ppadb.client import Client as AdbClient
 
 
 class AdbDeviceManager:
-    def __init__(self, device_name: str | None = None, exit_on_error: bool = True) -> None:
+    def __init__(self, device_name: str | None = None, exit_on_error: bool = True, adb_path: str = "adb", temp_dir: str = ".") -> None:
         """
         Initialize the ADB Device Manager
 
@@ -16,6 +16,9 @@ class AdbDeviceManager:
                          If None, attempts to auto-select if only one device is available.
             exit_on_error: Whether to exit the program if device initialization fails
         """
+        self.adb_path = adb_path
+        self.temp_dir = temp_dir
+
         if not self.check_adb_installed():
             error_msg = "adb is not installed or not in PATH. Please install adb and ensure it is in your PATH."
             if exit_on_error:
@@ -62,11 +65,10 @@ class AdbDeviceManager:
         # Initialize the device
         self.device = AdbClient().device(selected_device_name)
 
-    @staticmethod
-    def check_adb_installed() -> bool:
+    def check_adb_installed(self) -> bool:
         """Check if ADB is installed on the system."""
         try:
-            subprocess.run(["adb", "version"], check=True,
+            subprocess.run([self.adb_path, "version"], check=True,
                            stdout=subprocess.PIPE)
             return True
         except (subprocess.CalledProcessError, FileNotFoundError):
@@ -122,27 +124,43 @@ class AdbDeviceManager:
         result = self.device.shell(command)
         return result
 
-    def take_screenshot(self) -> None:
+    def take_screenshot(self, max_dimension: int = 800, save_path: str | None = None) -> str:
+        raw_path = os.path.join(self.temp_dir, "screenshot.png")
+        compressed_path = save_path or os.path.join(self.temp_dir, "compressed_screenshot.png")
+
         self.device.shell("screencap -p /sdcard/screenshot.png")
-        self.device.pull("/sdcard/screenshot.png", "screenshot.png")
+        self.device.pull("/sdcard/screenshot.png", raw_path)
         self.device.shell("rm /sdcard/screenshot.png")
 
-        # compressing the ss to avoid "maximum call stack exceeded" error on claude desktop
-        with PILImage.open("screenshot.png") as img:
+        # Resize to fit within max_dimension while preserving aspect ratio
+        with PILImage.open(raw_path) as img:
             width, height = img.size
+            # Scale down by 30% first, then cap to max_dimension
             new_width = int(width * 0.3)
             new_height = int(height * 0.3)
+            # If still too large, scale to fit within max_dimension
+            if max(new_width, new_height) > max_dimension:
+                scale = max_dimension / max(new_width, new_height)
+                new_width = int(new_width * scale)
+                new_height = int(new_height * scale)
             resized_img = img.resize(
                 (new_width, new_height), PILImage.Resampling.LANCZOS
             )
 
             resized_img.save(
-                "compressed_screenshot.png", "PNG", quality=85, optimize=True
+                compressed_path, "PNG", quality=85, optimize=True
             )
 
+        # Clean up raw screenshot — only the compressed version is needed
+        if os.path.exists(raw_path) and raw_path != compressed_path:
+            os.remove(raw_path)
+
+        return compressed_path
+
     def get_uilayout(self) -> str:
+        dump_path = os.path.join(self.temp_dir, "window_dump.xml")
         self.device.shell("uiautomator dump")
-        self.device.pull("/sdcard/window_dump.xml", "window_dump.xml")
+        self.device.pull("/sdcard/window_dump.xml", dump_path)
         self.device.shell("rm /sdcard/window_dump.xml")
 
         import re
@@ -158,7 +176,7 @@ class AdbDeviceManager:
                 return center_x, center_y
             return None
 
-        tree = ET.parse("window_dump.xml")
+        tree = ET.parse(dump_path)
         root = tree.getroot()
 
         clickable_elements = []
